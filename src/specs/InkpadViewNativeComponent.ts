@@ -15,6 +15,12 @@ type ErrorEvent = Readonly<{
   message: string;
 }>;
 
+type ViewportEvent = Readonly<{
+  zoom: CodegenTypes.Float;
+  x: CodegenTypes.Float;
+  y: CodegenTypes.Float;
+}>;
+
 type ResultEvent = Readonly<{
   requestId: CodegenTypes.Int32;
   ok: boolean;
@@ -33,11 +39,13 @@ export interface NativeProps extends ViewProps {
   inputMode?: CodegenTypes.WithDefault<'any' | 'stylus', 'any'>;
   backgroundImageUri?: string;
   backgroundFit?: CodegenTypes.WithDefault<'contain' | 'cover', 'contain'>;
+  maxZoom?: CodegenTypes.WithDefault<CodegenTypes.Float, 1>;
   onInkStrokeStart?: CodegenTypes.DirectEventHandler<EmptyEvent>;
   onInkStrokeEnd?: CodegenTypes.DirectEventHandler<EmptyEvent>;
   onInkChange?: CodegenTypes.DirectEventHandler<ChangeEvent>;
   onInkResult?: CodegenTypes.DirectEventHandler<ResultEvent>;
   onInkError?: CodegenTypes.DirectEventHandler<ErrorEvent>;
+  onInkViewportChange?: CodegenTypes.DirectEventHandler<ViewportEvent>;
 }
 
 interface NativeCommands {
@@ -58,10 +66,19 @@ interface NativeCommands {
     requestId: CodegenTypes.Int32,
     optionsJson: string,
   ) => void;
+  resetZoom: (viewRef: React.ComponentRef<HostComponent<NativeProps>>) => void;
 }
 
 export const Commands: NativeCommands = codegenNativeCommands<NativeCommands>({
-  supportedCommands: ['undo', 'redo', 'clear', 'getStrokes', 'setStrokes', 'exportImage'],
+  supportedCommands: [
+    'undo',
+    'redo',
+    'clear',
+    'getStrokes',
+    'setStrokes',
+    'exportImage',
+    'resetZoom',
+  ],
 });
 
 export default codegenNativeComponent<NativeProps>('InkpadView') as HostComponent<NativeProps>;

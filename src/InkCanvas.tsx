@@ -24,20 +24,25 @@ export function InkCanvas({
   inputMode,
   editable,
   background,
+  maxZoom,
   onStrokeStart,
   onStrokeEnd,
   onChange,
   onError,
+  onViewportChange,
   ...viewProps
 }: InkCanvasProps) {
-  usePropWarnings({ brush, background });
+  usePropWarnings({ brush, background, maxZoom });
   const nativeRef = useRef<NativeRef>(null);
   const requestsRef = useRef<Requests | null>(null);
   requestsRef.current ??= new Requests();
   const requests = requestsRef.current;
   const processed = processColor(background?.color);
   const backgroundHex = typeof processed === 'number' ? argbToHex(processed) : undefined;
-  const inkProps = toNativeInkProps({ brush, tool, editable, background, inputMode }, resolveImage);
+  const inkProps = toNativeInkProps(
+    { brush, tool, editable, background, inputMode, maxZoom },
+    resolveImage,
+  );
   const imageUri = inkProps.backgroundImageUri;
   const imageFit = inkProps.backgroundFit;
 
@@ -61,6 +66,7 @@ export function InkCanvas({
       undo: () => run(Commands.undo),
       redo: () => run(Commands.redo),
       clear: () => run(Commands.clear),
+      resetZoom: () => run(Commands.resetZoom),
       getStrokes,
       setStrokes: async (doc) => {
         const valid = validateDocument(doc);
@@ -99,6 +105,10 @@ export function InkCanvas({
       onInkStrokeStart={() => onStrokeStart?.()}
       onInkStrokeEnd={() => onStrokeEnd?.()}
       onInkChange={(event) => onChange?.(event.nativeEvent)}
+      onInkViewportChange={(event) => {
+        const { zoom, x, y } = event.nativeEvent;
+        onViewportChange?.({ zoom, x, y });
+      }}
       onInkResult={(event) => requests.settle(event.nativeEvent)}
       onInkError={(event) => {
         const { code, message } = event.nativeEvent;

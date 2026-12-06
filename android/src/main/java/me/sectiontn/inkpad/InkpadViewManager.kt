@@ -63,6 +63,11 @@ class InkpadViewManager : SimpleViewManager<InkpadView>(), InkpadViewManagerInte
     view.backgroundFit = BackgroundFit.from(value) ?: BackgroundFit.CONTAIN
   }
 
+  @ReactProp(name = "maxZoom", defaultFloat = 1f)
+  override fun setMaxZoom(view: InkpadView, value: Float) {
+    view.maxZoom = value
+  }
+
   override fun undo(view: InkpadView) = view.undo()
 
   override fun redo(view: InkpadView) = view.redo()
@@ -76,11 +81,13 @@ class InkpadViewManager : SimpleViewManager<InkpadView>(), InkpadViewManagerInte
   override fun exportImage(view: InkpadView, requestId: Int, optionsJson: String?) =
     view.exportImage(requestId, optionsJson)
 
+  override fun resetZoom(view: InkpadView) = view.resetZoom()
+
   override fun getExportedCustomDirectEventTypeConstants(): Map<String, Any> =
     EVENTS.associateWith { mapOf("registrationName" to it.replaceFirst("top", "on")) }
 
   companion object {
     const val NAME = "InkpadView"
-    private val EVENTS = listOf("topInkStrokeStart", "topInkStrokeEnd", "topInkChange", "topInkResult", "topInkError")
+    private val EVENTS = listOf("topInkStrokeStart", "topInkStrokeEnd", "topInkChange", "topInkResult", "topInkError", "topInkViewportChange")
   }
 }

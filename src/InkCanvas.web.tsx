@@ -443,6 +443,7 @@ export function InkCanvas({
       undo: () => surface.undo(),
       redo: () => surface.redo(),
       clear: () => surface.clear(),
+      resetZoom: () => {},
       getStrokes,
       setStrokes: async (doc) => {
         const valid = validateDocument(doc);

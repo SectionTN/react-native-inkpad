@@ -266,6 +266,10 @@ static NSString *INKInputName(UITouchType type)
   _canvas.drawing = drawing;
 }
 
+- (void)resetZoom
+{
+}
+
 - (void)getStrokes:(NSInteger)requestId
 {
   [_commands run:^{

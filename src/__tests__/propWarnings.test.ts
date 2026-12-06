@@ -28,4 +28,11 @@ describe('propWarnings', () => {
       'brush.size NaN is not a positive number',
     ]);
   });
+
+  it('names a maxZoom above the cap', () => {
+    expect(propWarnings({ maxZoom: 8 }, parses)).toEqual([
+      'maxZoom 8 is above 5, so zoom stops at 5',
+    ]);
+    expect(propWarnings({ maxZoom: 5 }, parses)).toEqual([]);
+  });
 });

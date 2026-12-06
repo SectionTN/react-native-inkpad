@@ -19,4 +19,5 @@ export type {
   RenderSVGOptions,
   SvgOptions,
   Trim,
+  Viewport,
 } from './types';

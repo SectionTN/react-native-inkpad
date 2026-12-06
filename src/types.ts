@@ -3,9 +3,10 @@ import type { ColorValue, ImageSourcePropType, ViewProps } from 'react-native';
 import type { BrushType, InkDocument } from './document';
 import type { InkpadError } from './errors';
 import type { BackgroundFit } from './geometry/fit';
+import type { Viewport } from './geometry/viewport';
 import type { Trim } from './trim';
 
-export type { BackgroundFit, BrushType, Trim };
+export type { BackgroundFit, BrushType, Trim, Viewport };
 
 /** The brush new strokes use. */
 export type Brush = {
@@ -49,6 +50,8 @@ export interface InkCanvasRef {
   toImage(options?: ImageOptions): Promise<ImageResult>;
   /** Exports an SVG string. It links the background image by URI. */
   toSVG(options?: SvgOptions): Promise<string>;
+  /** Zooms back out to 1. Does nothing when zoom is off. */
+  resetZoom(): void;
 }
 
 export type InkCanvasProps = ViewProps & {
@@ -63,12 +66,16 @@ export type InkCanvasProps = ViewProps & {
   editable?: boolean;
   /** Canvas color and an image under the strokes. Default transparent. */
   background?: Background;
+  /** Largest pinch zoom. 1 turns zooming off. Clamped to 5. Default 1. */
+  maxZoom?: number;
   /** Called when a stroke starts. */
   onStrokeStart?: () => void;
   /** Called when a stroke ends. */
   onStrokeEnd?: () => void;
   /** Called after every change, with the stroke count and the undo and redo state. */
   onChange?: (state: InkState) => void;
+  /** Called while the zoom or pan changes. Strokes and exports stay in canvas units at any zoom. */
+  onViewportChange?: (viewport: Viewport) => void;
   /** Called with `E_IMAGE_LOAD` when the background image fails to load. Without it, development builds warn. */
   onError?: (error: InkpadError) => void;
 };

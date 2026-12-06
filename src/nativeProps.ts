@@ -1,4 +1,5 @@
 import type { ColorValue, ImageSourcePropType } from 'react-native';
+import { normalizeMaxZoom } from './geometry/viewport';
 import type { BackgroundFit, BrushType, InkCanvasProps, InputMode } from './types';
 
 export type NativeInkProps = {
@@ -11,12 +12,16 @@ export type NativeInkProps = {
   inputMode: InputMode;
   backgroundImageUri: string | undefined;
   backgroundFit: BackgroundFit;
+  maxZoom: number;
 };
 
 export type ResolveImage = (source: ImageSourcePropType) => string | undefined;
 
 export function toNativeInkProps(
-  props: Pick<InkCanvasProps, 'brush' | 'tool' | 'editable' | 'background' | 'inputMode'>,
+  props: Pick<
+    InkCanvasProps,
+    'brush' | 'tool' | 'editable' | 'background' | 'inputMode' | 'maxZoom'
+  >,
   resolveImage?: ResolveImage,
 ): NativeInkProps {
   const image = props.background?.image;
@@ -31,5 +36,6 @@ export function toNativeInkProps(
     inputMode: props.inputMode ?? 'any',
     backgroundImageUri: source != null && resolveImage ? resolveImage(source) : undefined,
     backgroundFit: props.background?.fit ?? 'contain',
+    maxZoom: normalizeMaxZoom(props.maxZoom),
   };
 }

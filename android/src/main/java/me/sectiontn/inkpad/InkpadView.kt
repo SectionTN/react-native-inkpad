@@ -49,6 +49,7 @@ class InkpadView(private val reactContext: ThemedReactContext) : FrameLayout(rea
   internal var editable = true
   internal var erasing = false
   internal var inputMode = InputMode.ANY
+  internal var maxZoom = 1f
   internal var backgroundFit = BackgroundFit.CONTAIN
     set(value) {
       field = value
@@ -258,6 +259,8 @@ class InkpadView(private val reactContext: ThemedReactContext) : FrameLayout(rea
   internal fun clear() {
     commands.run { if (strokes.isNotEmpty()) replaceAll(emptyList()) }
   }
+
+  internal fun resetZoom() {}
 
   internal fun getStrokes(requestId: Int) {
     commands.run {

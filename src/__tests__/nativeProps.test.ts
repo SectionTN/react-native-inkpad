@@ -13,6 +13,7 @@ describe('toNativeInkProps', () => {
       inputMode: 'any',
       backgroundImageUri: undefined,
       backgroundFit: 'contain',
+      maxZoom: 1,
     });
   });
 
@@ -24,6 +25,7 @@ describe('toNativeInkProps', () => {
           tool: 'erase',
           editable: false,
           inputMode: 'stylus',
+          maxZoom: 9,
           background: { color: '#ffffff', image: { uri: 'paper.png' }, fit: 'cover' },
         },
         (source) => (source as { uri: string }).uri,
@@ -38,6 +40,7 @@ describe('toNativeInkProps', () => {
       inputMode: 'stylus',
       backgroundImageUri: 'paper.png',
       backgroundFit: 'cover',
+      maxZoom: 5,
     });
   });
 
