@@ -14,6 +14,16 @@ import {
 import { ErrorCode, InkpadError, notMounted } from './errors';
 import { touches } from './geometry/hitTest';
 import { type Vec, widthPoints } from './geometry/outline';
+import {
+  clampViewport,
+  IDENTITY,
+  type Point,
+  panBy,
+  sameViewport,
+  toCanvas,
+  type Viewport,
+  zoomAt,
+} from './geometry/viewport';
 import { toNativeImageOptions } from './imageOptions';
 import { toNativeInkProps } from './nativeProps';
 import { toSVG } from './svg/toSVG';
@@ -38,6 +48,7 @@ import {
   touchActionFor,
 } from './web/pointer';
 import { drawBackground, drawBackgroundImage, drawStroke, drawStrokes } from './web/render';
+import { ZoomGesture } from './web/zoomGesture';
 
 type Live = {
   brushType: BrushType;
@@ -46,10 +57,12 @@ type Live = {
   tool: 'draw' | 'erase';
   inputMode: InputMode;
   editable: boolean;
+  maxZoom: number;
   onStrokeStart?: () => void;
   onStrokeEnd?: () => void;
   onChange?: (state: InkState) => void;
   onError?: (error: InkpadError) => void;
+  onViewportChange?: (viewport: Viewport) => void;
 };
 
 type Gesture =
@@ -74,10 +87,16 @@ class Surface {
   size = { width: 0, height: 0 };
   background: string | undefined;
   mounted = false;
+  viewport: Viewport = IDENTITY;
   private readonly history = new StrokeHistory();
   private gesture: Gesture | null = null;
+  private gesturePen = false;
+  private readonly zoom = new ZoomGesture();
   private penDown = false;
   private frame = 0;
+  private viewFrame = 0;
+  private dpr = 1;
+  private touchProps = { maxZoom: 1, editable: true, inputMode: 'any' as InputMode };
   private trail: InkTrail | null = null;
   private bottom: HTMLCanvasElement | null = null;
   private top: HTMLCanvasElement | null = null;
@@ -106,9 +125,11 @@ class Surface {
     top.addEventListener('touchstart', this.touch, { passive: false });
     top.addEventListener('touchmove', this.touch, { passive: false });
     top.addEventListener('contextmenu', this.menu);
+    top.addEventListener('wheel', this.wheel, { passive: false });
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(bottom);
     this.resize();
+    this.updateTouchAction();
     this.trail = InkTrail.create((navigator as Navigator & { ink?: InkLike }).ink, top);
     return () => {
       top.removeEventListener('pointerdown', this.down);
@@ -119,9 +140,13 @@ class Surface {
       top.removeEventListener('touchstart', this.touch);
       top.removeEventListener('touchmove', this.touch);
       top.removeEventListener('contextmenu', this.menu);
+      top.removeEventListener('wheel', this.wheel);
       observer.disconnect();
       cancelAnimationFrame(this.frame);
+      cancelAnimationFrame(this.viewFrame);
       this.frame = 0;
+      this.viewFrame = 0;
+      this.zoom.reset();
       this.trail?.dispose();
       this.trail = null;
       this.gesture = null;
@@ -140,6 +165,54 @@ class Surface {
     this.fit = fit;
     this.image.set(this.imageUri);
     this.redraw();
+  }
+
+  resetZoom(): void {
+    this.setViewport(IDENTITY);
+  }
+
+  setZoomProps(maxZoom: number, editable: boolean, inputMode: InputMode): void {
+    this.touchProps = { maxZoom, editable, inputMode };
+    this.setViewport(this.viewport);
+    this.updateTouchAction();
+  }
+
+  private updateTouchAction(): void {
+    const top = this.top;
+    if (!top) return;
+    const { maxZoom, editable, inputMode } = this.touchProps;
+    top.style.touchAction = touchActionFor(
+      editable,
+      inputMode,
+      maxZoom > 1,
+      this.viewport.zoom > 1,
+    );
+  }
+
+  // Redraws and reports once per frame, however many pointer moves came in.
+  private setViewport(next: Viewport): void {
+    const clamped = clampViewport(next, this.size, this.live.current.maxZoom);
+    if (sameViewport(clamped, this.viewport)) return;
+    const wasZoomed = this.viewport.zoom > 1;
+    this.viewport = clamped;
+    if (wasZoomed !== clamped.zoom > 1) this.updateTouchAction();
+    if (this.viewFrame) return;
+    this.viewFrame = requestAnimationFrame(() => {
+      this.viewFrame = 0;
+      this.redraw();
+      this.live.current.onViewportChange?.({ ...this.viewport });
+    });
+  }
+
+  private applyView(ctx: CanvasRenderingContext2D): void {
+    const { zoom, x, y } = this.viewport;
+    const scale = this.dpr * zoom;
+    ctx.setTransform(scale, 0, 0, scale, -x * scale, -y * scale);
+  }
+
+  private viewPoint(event: { clientX: number; clientY: number }): Point {
+    const rect = this.top?.getBoundingClientRect();
+    return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
   }
 
   reportError(error: InkpadError): void {
@@ -195,12 +268,13 @@ class Surface {
     const { bottom, top } = this;
     if (!bottom || !top) return;
     const dpr = window.devicePixelRatio || 1;
+    this.dpr = dpr;
     this.size = { width: bottom.clientWidth, height: bottom.clientHeight };
     for (const canvas of [bottom, top]) {
       canvas.width = Math.round(this.size.width * dpr);
       canvas.height = Math.round(this.size.height * dpr);
-      canvas.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    this.setViewport(this.viewport);
     this.redraw();
     this.drawActive();
   }
@@ -209,7 +283,9 @@ class Surface {
     const ctx = this.bottom?.getContext('2d');
     if (!ctx) return;
     const { width, height } = this.size;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
+    this.applyView(ctx);
     drawBackground(ctx, this.background, width, height);
     drawBackgroundImage(ctx, this.image.current, this.size, this.fit);
     drawStrokes(ctx, this.strokes);
@@ -217,7 +293,10 @@ class Surface {
 
   private clearTop(): CanvasRenderingContext2D | null {
     const ctx = this.top?.getContext('2d') ?? null;
-    ctx?.clearRect(0, 0, this.size.width, this.size.height);
+    if (!ctx) return null;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.size.width, this.size.height);
+    this.applyView(ctx);
     return ctx;
   }
 
@@ -231,7 +310,8 @@ class Surface {
     for (const sample of predictedOf(lastEvent)) appendPoint(shown, pointOf(sample, origin, input));
     drawStroke(ctx, { brush, input, points: shown });
     const last = widthPoints({ brush, input, points }).at(-1);
-    if (last) this.trail?.update(lastEvent, brush, last.w);
+    // The ink trail is drawn in page pixels, so it grows with the zoom.
+    if (last) this.trail?.update(lastEvent, brush, last.w * this.viewport.zoom);
   };
 
   private schedule(): void {
@@ -251,17 +331,58 @@ class Surface {
     this.emitChange();
   }
 
+  // A second finger pinches; a finger that can't draw pans a zoomed canvas. True when the zoom took the finger.
+  private fingerDown(event: PointerEvent, top: HTMLCanvasElement): boolean {
+    const live = this.live.current;
+    this.zoom.addFinger(event.pointerId, this.viewPoint(event));
+    if (this.zoom.fingerCount >= 2) {
+      if (this.gesture && this.gesturePen) {
+        this.zoom.removeFinger(event.pointerId);
+        return true;
+      }
+      if (this.gesture) this.abortGesture();
+      this.zoom.startPinch(this.viewport);
+      capture(top, event.pointerId);
+      return true;
+    }
+    if (live.editable && live.inputMode === 'any') return false;
+    if (this.viewport.zoom > 1 && this.zoom.startPan(event.pointerId))
+      capture(top, event.pointerId);
+    return true;
+  }
+
+  // A pinch that starts during a finger stroke drops the stroke, and undoes what a finger erased.
+  private abortGesture(): void {
+    const gesture = this.gesture;
+    if (!gesture) return;
+    this.gesture = null;
+    if (gesture.kind === 'erase') {
+      this.strokes = gesture.before;
+      this.redraw();
+      return;
+    }
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.clearTop();
+  }
+
   private readonly down = (event: PointerEvent): void => {
     if (event.pointerType === 'pen') this.penDown = true;
     const live = this.live.current;
     const top = this.top;
-    if (!top || !live.editable) return;
+    if (!top) return;
+    if (event.pointerType === 'touch' && live.maxZoom > 1 && this.fingerDown(event, top)) return;
+    if (!live.editable) return;
     if (!acceptsPointer(this.gesture?.pointerId ?? null, event, live.inputMode)) return;
     capture(top, event.pointerId);
     const rect = top.getBoundingClientRect();
-    const origin = { left: rect.left, top: rect.top, startTime: event.timeStamp };
+    const origin = { left: rect.left, top: rect.top, startTime: event.timeStamp, ...this.viewport };
+    this.gesturePen = event.pointerType === 'pen';
     if (live.tool === 'erase') {
-      const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      const point = toCanvas(this.viewport, {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      });
       this.gesture = {
         kind: 'erase',
         pointerId: event.pointerId,
@@ -291,6 +412,17 @@ class Surface {
   };
 
   private readonly move = (event: PointerEvent): void => {
+    if (event.pointerType === 'touch') {
+      const next = this.zoom.move(
+        event.pointerId,
+        this.viewPoint(event),
+        this.viewport,
+        this.size,
+        this.live.current.maxZoom,
+      );
+      if (next) this.setViewport(next);
+      if (this.zoom.owns(event.pointerId)) return;
+    }
     const gesture = this.gesture;
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     if (endsStroke(event)) {
@@ -302,10 +434,10 @@ class Surface {
     if (rect) gesture.origin = { ...gesture.origin, left: rect.left, top: rect.top };
     if (gesture.kind === 'erase') {
       for (const sample of samplesOf(event)) {
-        const point = {
+        const point = toCanvas(this.viewport, {
           x: sample.clientX - gesture.origin.left,
           y: sample.clientY - gesture.origin.top,
-        };
+        });
         this.eraseAlong(gesture.last, point);
         gesture.last = point;
       }
@@ -319,8 +451,17 @@ class Surface {
   };
 
   // Pens report pressure 0 on pointerup, so the stroke ends at the last move.
+  // Lifts a finger from the zoom; true when the finger was pinching or panning.
+  private fingerUp(event: PointerEvent): boolean {
+    if (event.pointerType !== 'touch') return false;
+    const owned = this.zoom.owns(event.pointerId);
+    this.zoom.removeFinger(event.pointerId);
+    return owned;
+  }
+
   private readonly up = (event: PointerEvent): void => {
     if (event.pointerType === 'pen') this.penDown = false;
+    if (this.fingerUp(event)) return;
     const gesture = this.gesture;
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     this.gesture = null;
@@ -346,6 +487,7 @@ class Surface {
 
   private readonly cancel = (event: PointerEvent): void => {
     if (event.pointerType === 'pen') this.penDown = false;
+    if (this.fingerUp(event)) return;
     const gesture = this.gesture;
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     this.gesture = null;
@@ -361,7 +503,34 @@ class Surface {
   // touchType is Safari only, so the DOM types leave it out.
   private readonly touch = (event: TouchEvent): void => {
     const touches = event.touches as unknown as ArrayLike<{ touchType?: string }>;
-    if (blocksTouch(this.live.current.inputMode, this.penDown, touches)) event.preventDefault();
+    const live = this.live.current;
+    // Two fingers on a zoomable canvas pinch it, so the page must not pan instead.
+    const pinching = live.maxZoom > 1 && event.touches.length >= 2;
+    if (pinching || blocksTouch(live.inputMode, this.penDown, touches)) event.preventDefault();
+  };
+
+  // Ctrl + wheel is also how desktop browsers report a trackpad pinch.
+  private readonly wheel = (event: WheelEvent): void => {
+    const maxZoom = this.live.current.maxZoom;
+    if (maxZoom <= 1 || this.gesture) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.size.height : 1;
+    const point = this.viewPoint(event);
+    if (event.ctrlKey) {
+      event.preventDefault();
+      const factor = Math.exp((-event.deltaY * unit) / 100);
+      this.setViewport(zoomAt(this.viewport, factor, point, this.size, maxZoom));
+      return;
+    }
+    const next = panBy(
+      this.viewport,
+      -event.deltaX * unit,
+      -event.deltaY * unit,
+      this.size,
+      maxZoom,
+    );
+    if (sameViewport(next, this.viewport)) return;
+    event.preventDefault();
+    this.setViewport(next);
   };
 
   private readonly menu = (event: Event): void => {
@@ -385,14 +554,16 @@ export function InkCanvas({
   inputMode,
   editable,
   background,
+  maxZoom,
   onStrokeStart,
   onStrokeEnd,
   onChange,
   onError,
+  onViewportChange,
   ...viewProps
 }: InkCanvasProps) {
-  usePropWarnings({ brush, background });
-  const native = toNativeInkProps({ brush, tool, editable, background, inputMode });
+  usePropWarnings({ brush, background, maxZoom });
+  const native = toNativeInkProps({ brush, tool, editable, background, inputMode, maxZoom });
   const backgroundHex = hexOf(native.canvasColor);
   const current: Live = {
     brushType: native.brushType,
@@ -401,10 +572,12 @@ export function InkCanvas({
     tool: native.tool,
     inputMode: native.inputMode,
     editable: native.editable,
+    maxZoom: native.maxZoom,
     onStrokeStart,
     onStrokeEnd,
     onChange,
     onError,
+    onViewportChange,
   };
   const live = useRef(current);
   live.current = current;
@@ -420,6 +593,10 @@ export function InkCanvas({
   }, [surface]);
 
   useEffect(() => surface.setBackground(backgroundHex), [surface, backgroundHex]);
+  useEffect(
+    () => surface.setZoomProps(native.maxZoom, native.editable, native.inputMode),
+    [surface, native.maxZoom, native.editable, native.inputMode],
+  );
 
   let imageUri: string | undefined;
   let imageError: string | undefined;
@@ -443,7 +620,7 @@ export function InkCanvas({
       undo: () => surface.undo(),
       redo: () => surface.redo(),
       clear: () => surface.clear(),
-      resetZoom: () => {},
+      resetZoom: () => surface.resetZoom(),
       getStrokes,
       setStrokes: async (doc) => {
         const valid = validateDocument(doc);
@@ -490,7 +667,6 @@ export function InkCanvas({
         ref={topRef}
         style={{
           ...fill,
-          touchAction: touchActionFor(native.editable, native.inputMode),
           userSelect: 'none',
           WebkitUserSelect: 'none',
           WebkitTouchCallout: 'none',

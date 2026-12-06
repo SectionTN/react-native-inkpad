@@ -16,7 +16,15 @@ export type PointerSample = {
   azimuthAngle?: number;
 };
 
-export type StrokeOrigin = { left: number; top: number; startTime: number };
+/** Where the canvas sits on the page. `zoom`, `x` and `y` map view points into canvas units when zoomed. */
+export type StrokeOrigin = {
+  left: number;
+  top: number;
+  startTime: number;
+  zoom?: number;
+  x?: number;
+  y?: number;
+};
 
 const round = (value: number, factor: number) => Math.round(value * factor) / factor;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -44,8 +52,8 @@ export function inputOf(pointerType: string): InputType {
 
 export function pointOf(sample: PointerSample, origin: StrokeOrigin, input: InputType): number[] {
   const point = [
-    round(sample.clientX - origin.left, 100),
-    round(sample.clientY - origin.top, 100),
+    round((sample.clientX - origin.left) / (origin.zoom ?? 1) + (origin.x ?? 0), 100),
+    round((sample.clientY - origin.top) / (origin.zoom ?? 1) + (origin.y ?? 0), 100),
     Math.round(sample.timeStamp - origin.startTime),
   ];
   if (input !== 'stylus') return [...point, -1, -1, -1];
@@ -106,9 +114,16 @@ export function capture(
 }
 
 // Browsers pan with a pen too, so stylus mode lets fingers pan and blocks the pen's touches instead.
-export function touchActionFor(editable: boolean, mode: InputMode): string {
-  if (!editable) return 'auto';
-  return mode === 'stylus' ? 'pan-x pan-y pinch-zoom' : 'none';
+// With zoom on, the page never pinch-zooms over the canvas, and a zoomed canvas keeps every finger.
+export function touchActionFor(
+  editable: boolean,
+  mode: InputMode,
+  zoomable = false,
+  zoomed = false,
+): string {
+  if (zoomed) return 'none';
+  const base = !editable ? 'auto' : mode === 'stylus' ? 'pan-x pan-y pinch-zoom' : 'none';
+  return zoomable && base !== 'none' ? 'pan-x pan-y' : base;
 }
 
 // Safari marks Pencil touches as stylus; Chrome sends the pen's pointerdown before its touches.

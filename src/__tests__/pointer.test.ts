@@ -43,6 +43,11 @@ describe('pointer', () => {
     expect(pointOf(sample({}), origin, 'touch')).toEqual([10.46, 20, 17, -1, -1, -1]);
   });
 
+  it('maps points into canvas units on a zoomed canvas', () => {
+    const zoomed = { ...origin, zoom: 2, x: 30, y: 40 };
+    expect(pointOf(sample({}), zoomed, 'touch').slice(0, 2)).toEqual([35.23, 50]);
+  });
+
   it('reads altitude and azimuth from a stylus', () => {
     const pen = sample({
       pointerType: 'pen',
@@ -122,6 +127,13 @@ describe('stylus mode scrolling', () => {
     expect(touchActionFor(true, 'any')).toBe('none');
     expect(touchActionFor(true, 'stylus')).toBe('pan-x pan-y pinch-zoom');
     expect(touchActionFor(false, 'stylus')).toBe('auto');
+  });
+
+  it('keeps page pinch off a zoomable canvas and every finger on a zoomed one', () => {
+    expect(touchActionFor(true, 'any', true)).toBe('none');
+    expect(touchActionFor(true, 'stylus', true)).toBe('pan-x pan-y');
+    expect(touchActionFor(false, 'any', true)).toBe('pan-x pan-y');
+    expect(touchActionFor(false, 'any', true, true)).toBe('none');
   });
 
   it('stops a pen from panning in stylus mode', () => {
